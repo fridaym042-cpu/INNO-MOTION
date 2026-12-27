@@ -12,6 +12,33 @@ import java.util.IdentityHashMap
 import kotlin.math.*
 
 /** Composites every live layer with its transform. Drag, pinch and twist edit the selected one. */
+val FX = listOf(
+    "Warm" to floatArrayOf(1f, 1.15f, 1f, .85f, 0f),
+    "Cool" to floatArrayOf(1f, .85f, 1f, 1.15f, 0f),
+    "Vivid" to floatArrayOf(1.6f, 1f, 1f, 1f, 0f),
+    "Faded" to floatArrayOf(.7f, 1f, 1f, 1f, 25f),
+    "Bright" to floatArrayOf(1f, 1f, 1f, 1f, 40f),
+    "Dark" to floatArrayOf(1f, .7f, .7f, .7f, 0f),
+    "High contrast" to floatArrayOf(1.1f, 1.4f, 1.4f, 1.4f, -45f),
+    "Soft" to floatArrayOf(.9f, .85f, .85f, .85f, 30f),
+    "Golden hour" to floatArrayOf(1.2f, 1.2f, 1.05f, .75f, 8f),
+    "Teal and orange" to floatArrayOf(1.3f, 1.15f, .95f, 1.1f, -8f),
+    "Neon pink" to floatArrayOf(1.4f, 1.25f, .8f, 1.15f, 0f),
+    "Cyber blue" to floatArrayOf(1.3f, .75f, 1f, 1.35f, 0f),
+    "Toxic green" to floatArrayOf(1.2f, .8f, 1.3f, .75f, 0f),
+    "Blood red" to floatArrayOf(.5f, 1.4f, .7f, .7f, 0f),
+    "Purple haze" to floatArrayOf(1f, 1.1f, .75f, 1.3f, 0f),
+    "Sunset" to floatArrayOf(1.3f, 1.3f, .9f, .8f, 0f),
+    "Ice" to floatArrayOf(.6f, .9f, 1.05f, 1.25f, 15f),
+    "Vintage" to floatArrayOf(.6f, 1.1f, 1f, .8f, 15f),
+    "Noir" to floatArrayOf(0f, 1.5f, 1.5f, 1.5f, -60f),
+    "Silver" to floatArrayOf(0f, 1.1f, 1.1f, 1.15f, 20f),
+    "Dream" to floatArrayOf(1.3f, 1.05f, 1f, 1.1f, 35f),
+    "Moody" to floatArrayOf(.75f, .8f, .85f, .95f, -10f),
+    "Forest" to floatArrayOf(1.1f, .85f, 1.15f, .85f, -5f),
+    "Candy" to floatArrayOf(1.8f, 1.1f, 1f, 1.15f, 10f))
+val MOTION = listOf("Spin", "Swing", "Bounce", "Flicker", "Wobble", "Drift", "Heartbeat", "Slow zoom", "Earthquake", "Float")
+
 class Stage(context: Context, private val ratio: Float, private val clips: () -> List<Clip>) : FrameLayout(context) {
     private class Layer(var view: View? = null, var player: MediaPlayer? = null, var ready: Boolean = false, var fx: Int = 0)
     private val layers = IdentityHashMap<Clip, Layer>()
@@ -81,15 +108,30 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
             val v = c.valuesAt(time).toMutableList()
             if (c.fx == 4) v[0] += 0.015f * sin(time / 18f)
             if (c.fx == 5) v[2] *= 1f + 0.08f * abs(sin(time / 160f))
+            val motion = c.fx - 6 - FX.size
+            if (motion >= 0) when (MOTION[motion]) {
+                "Spin" -> v[3] += (time % 2000) * 0.18f
+                "Swing" -> v[3] += 10f * sin(time / 300f)
+                "Bounce" -> v[1] -= 0.05f * abs(sin(time / 200f))
+                "Flicker" -> v[4] *= if ((time / 80) % 2 == 0L) 1f else 0.35f
+                "Wobble" -> v[3] += 4f * sin(time / 60f)
+                "Drift" -> v[0] += 0.08f * sin(time / 900f)
+                "Heartbeat" -> v[2] *= 1f + 0.15f * maxOf(0f, sin(time / 110f))
+                "Slow zoom" -> v[2] *= 1f + (time - c.start) / 20000f
+                "Earthquake" -> { v[0] += 0.04f * sin(time / 14f); v[1] += 0.03f * sin(time / 11f) }
+                "Float" -> v[1] += 0.03f * sin(time / 500f)
+            }
             (it as? android.widget.TextView)?.let { t -> if (t.text.toString() != c.name) t.text = c.name; t.setTextColor(android.graphics.Color.parseColor(c.uri)) }
             if (c.type == "shape" && it.tag != c.uri + width) {
                 it.tag = c.uri + width
                 val side = (width * 0.3f).toInt()
                 if (it.layoutParams.width != side) it.layoutParams = LayoutParams(side, side, Gravity.CENTER)
-                it.background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = if (c.name == "Circle") android.graphics.drawable.GradientDrawable.OVAL else android.graphics.drawable.GradientDrawable.RECTANGLE
-                    setColor(android.graphics.Color.parseColor(c.uri))
-                }
+                val g = android.graphics.drawable.GradientDrawable()
+                val color = android.graphics.Color.parseColor(c.uri)
+                if (c.name == "Circle" || c.name == "Ring") g.shape = android.graphics.drawable.GradientDrawable.OVAL
+                if (c.name == "Rounded") g.cornerRadius = side * 0.2f
+                if (c.name == "Ring") g.setStroke(side / 10, color) else g.setColor(color)
+                it.background = if (c.name == "Line") android.graphics.drawable.InsetDrawable(g, 0, (side * 0.45f).toInt(), 0, (side * 0.45f).toInt()) else g
             }
             if (l.fx != c.fx) { l.fx = c.fx; tint(it, c.fx) }
             it.translationZ = order.toFloat()
@@ -120,6 +162,10 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
             1 -> m.setSaturation(0f)
             2 -> { m.setSaturation(0f); m.postConcat(android.graphics.ColorMatrix().apply { setScale(1.2f, 1f, 0.7f, 1f) }) }
             3 -> m.set(floatArrayOf(-1f,0f,0f,0f,255f, 0f,-1f,0f,0f,255f, 0f,0f,-1f,0f,255f, 0f,0f,0f,1f,0f))
+        }
+        FX.getOrNull(fx - 6)?.second?.let { a ->
+            m.setSaturation(a[0])
+            m.postConcat(android.graphics.ColorMatrix(floatArrayOf(a[1],0f,0f,0f,a[4], 0f,a[2],0f,0f,a[4], 0f,0f,a[3],0f,a[4], 0f,0f,0f,1f,0f)))
         }
         val paint = android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(m) }
         if (v is TextureView) v.setLayerPaint(paint) else v.setLayerType(View.LAYER_TYPE_HARDWARE, paint)

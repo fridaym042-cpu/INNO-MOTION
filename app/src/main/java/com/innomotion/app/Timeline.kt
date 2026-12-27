@@ -67,9 +67,9 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
         clips().forEachIndexed { i, clip ->
             val y = top + i * rowH - scrollRows
             paint.color = if (clip === selected) 0xFF14B8A6.toInt() else 0xFF26282F.toInt()
-            c.drawRoundRect(4 * d, y + 3 * d, 40 * d, y + rowH - 3 * d, 6 * d, 6 * d, paint)
-            paint.color = -1; paint.textSize = 14 * d
-            c.drawText(clip.type.take(1).uppercase(), 17 * d, y + 27 * d, paint)
+            c.drawRoundRect(4 * d, y + 3 * d, 58 * d, y + rowH - 3 * d, 6 * d, 6 * d, paint)
+            paint.color = -1; paint.textSize = 11 * d
+            c.drawText(clip.type.replaceFirstChar { it.uppercase() } + if (clip.group != 0) " G${clip.group}" else "", 8 * d, y + 27 * d, paint)
         }
         paint.color = 0xFF0B1020.toInt(); c.drawRect(0f, 0f, width.toFloat(), top, paint)
         paint.color = 0xFF8A93B0.toInt(); paint.textSize = 10 * d
@@ -92,7 +92,7 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
 
     /** Snap to beats, clip edges and the playhead. */
     private fun snap(t: Long, me: Clip): Long {
-        val points = clips().filter { it !== me }.flatMap { o ->
+        val points = clips().filter { it !== me && (me.group == 0 || it.group != me.group) }.flatMap { o ->
             listOf(o.start, o.start + o.len) + o.beats.map { o.start + it - o.off }
         } + time + 0L
         val best = points.minByOrNull { abs(it - t) } ?: t
@@ -121,7 +121,7 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             // A tap on the ruler moves the playhead.
             if (e.y < top) { time = (time + ms(e.x - width / 2f)).coerceIn(0, end()); onSeek(); return true }
-            if (e.x < 44 * d) {
+            if (e.x < 60 * d) {
                 selected = clips().getOrNull(((e.y - top + scrollRows) / rowH).toInt())
                 onSelect(); invalidate(); return true
             }
@@ -152,7 +152,12 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
                             key = moved
                         }
                     }
-                    1 -> s.start = maxOf(0, snap(origin.start + delta, s))
+                    1 -> {
+                        var shift = maxOf(0, snap(origin.start + delta, s)) - s.start
+                        val mates = if (s.group == 0) listOf(s) else clips().filter { it.group == s.group }
+                        shift = maxOf(shift, -mates.minOf { it.start })
+                        mates.forEach { it.start += shift }
+                    }
                     2 -> {
                         val cut = (snap(origin.start + delta, s) - origin.start)
                             .coerceIn(maxOf(-origin.off, -origin.start), origin.len - 100)

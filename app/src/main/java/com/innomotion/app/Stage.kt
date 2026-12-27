@@ -25,6 +25,36 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
     private var span = 0f
     private var angle = 0f
     private var moved = false
+    var selected: () -> Clip? = { null }
+    private var handle = false
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+    /** Screen positions of the selected layer's corners. */
+    private fun corners(): FloatArray? {
+        val c = selected() ?: return null
+        val v = layers[c]?.view ?: return null
+        if (v.alpha == 0f || v.width == 0) return null
+        var w = v.width.toFloat(); var h = v.height.toFloat(); var x = 0f; var y = 0f
+        val pic = (v as? ImageView)?.drawable
+        if (pic != null && pic.intrinsicWidth > 0) {
+            val s = minOf(w / pic.intrinsicWidth, h / pic.intrinsicHeight)
+            x = (w - pic.intrinsicWidth * s) / 2; y = (h - pic.intrinsicHeight * s) / 2
+            w -= 2 * x; h -= 2 * y
+        }
+        val p = floatArrayOf(x, y, x + w, y, x + w, y + h, x, y + h)
+        v.matrix.mapPoints(p)
+        for (i in p.indices) p[i] += if (i % 2 == 0) v.left.toFloat() else v.top.toFloat()
+        return p
+    }
+
+    override fun dispatchDraw(canvas: android.graphics.Canvas) {
+        super.dispatchDraw(canvas)
+        val p = corners() ?: return
+        val d = resources.displayMetrics.density
+        paint.color = -1; paint.strokeWidth = 2 * d
+        for (i in 0 until 4) { val j = (i + 1) % 4; canvas.drawLine(p[i * 2], p[i * 2 + 1], p[j * 2], p[j * 2 + 1], paint) }
+        for (i in 0 until 4) canvas.drawCircle(p[i * 2], p[i * 2 + 1], 7 * d, paint)
+    }
 
     override fun onMeasure(w: Int, h: Int) {
         var width = MeasureSpec.getSize(w)
@@ -42,6 +72,7 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
             .filter { it.type != "video" || ++videos <= 3 }
         layers.keys.toList().filter { k -> wanted.none { it === k } }.forEach { drop(it) }
         wanted.forEach { c -> update(c, layers[c] ?: make(c), list.size - list.indexOfFirst { it === c }) }
+        invalidate()
     }
 
     private fun update(c: Clip, l: Layer, order: Int) {
@@ -129,6 +160,22 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
         val y = if (two) (e.getY(0) + e.getY(1)) / 2 else e.y
         val s = if (two) hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0)) else 0f
         val a = if (two) Math.toDegrees(atan2(e.getY(1) - e.getY(0), e.getX(1) - e.getX(0)).toDouble()).toFloat() else 0f
+        // Dragging a corner handle resizes around the layer's centre.
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            val p = corners()
+            val r = 24 * resources.displayMetrics.density
+            handle = p != null && (0 until 4).any { hypot(x - p[it * 2], y - p[it * 2 + 1]) < r }
+        }
+        if (two) handle = false
+        if (handle && e.actionMasked == MotionEvent.ACTION_MOVE) {
+            val p = corners() ?: return true
+            val cx = (p[0] + p[4]) / 2; val cy = (p[1] + p[5]) / 2
+            val before = hypot(px - cx, py - cy)
+            if (!moved) { moved = true; onStart() }
+            if (before > 1) onChange(0f, 0f, hypot(x - cx, y - cy) / before, 0f)
+            px = x; py = y
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 if (!moved && hypot(x - px, y - py) < 4 && !two) return true

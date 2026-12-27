@@ -21,6 +21,8 @@ class ProjectActivity : Activity() {
     private lateinit var p: Project
     private lateinit var timeline: Timeline
     private lateinit var stage: Stage
+    private lateinit var panel: LinearLayout
+    private var mode = ""
     private lateinit var clock: TextView
     private lateinit var playButton: ImageView
     private var playing = false
@@ -65,29 +67,108 @@ class ProjectActivity : Activity() {
         }
         playButton = icon(R.drawable.i_play, "Play") { if (playing) pause() else play() }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG) }
-        root.addView(bar(tool("Back") { finish() }, clock, tool("+ Add") { pick() }))
+        root.addView(bar(tool("Back") { finish() }, clock))
         root.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(bar(icon(R.drawable.i_undo, "Undo") { swap(undo, redo) }, icon(R.drawable.i_back1, "Back one frame") { step(-1) },
-            playButton, icon(R.drawable.i_fwd1, "Forward one frame") { step(1) }, icon(R.drawable.i_redo, "Redo") { swap(redo, undo) }))
-        root.addView(timeline, LinearLayout.LayoutParams(-1, dp(180)))
-        root.addView(bar(item(R.drawable.i_split, "Split") { split() },
-            item(R.drawable.i_copy, "Copy") { edit { c -> p.clips.add(p.clips.indexOf(c), c.copy(start = c.start + c.len)) } },
-            item(R.drawable.i_delete, "Delete") { edit { p.clips.remove(it); timeline.selected = null } },
-            item(R.drawable.i_up, "Up") { edit { move(it, -1) } }, item(R.drawable.i_down, "Down") { edit { move(it, 1) } },
-            item(R.drawable.i_beat, "Beats") { beats() }))
-        root.addView(bar(item(R.drawable.i_key, "Keyframe") { toggleKey() }, item(R.drawable.i_ease, "Easing") { ease() },
-            item(R.drawable.i_copy, "Copy key") { copyKey() }, item(R.drawable.i_paste, "Paste key") { pasteKey() },
-            item(R.drawable.i_values, "Transform") { values() }))
+            playButton, icon(R.drawable.i_fwd1, "Forward one frame") { step(1) }, icon(R.drawable.i_redo, "Redo") { swap(redo, undo) },
+            icon(R.drawable.i_key, "Keyframe") { toggleKey() }))
+        val plus = label("+", 32f, Ui.BG).apply {
+            gravity = Gravity.CENTER; includeFontPadding = false; contentDescription = "Add media"
+            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Ui.NEON) }
+            setOnClickListener { pick() }
+        }
+        val area = FrameLayout(this).apply {
+            addView(timeline, FrameLayout.LayoutParams(-1, -1))
+            addView(plus, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(14), dp(10)) })
+        }
+        root.addView(area, LinearLayout.LayoutParams(-1, dp(170)))
+        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.CARD); setPadding(dp(8), dp(6), dp(8), dp(6)) }
+        root.addView(panel, LinearLayout.LayoutParams(-1, dp(168)))
+        stage.selected = { timeline.selected }
+        timeline.onSelect = { mode = ""; panel(); sync() }
+        panel()
         setContentView(root)
         if (p.clips.isEmpty()) p.old.forEach { add(Uri.parse(it.first), it.second) }
         stage.post { sync() }
+    }
+
+    private fun panel() {
+        panel.removeAllViews()
+        val c = timeline.selected?.takeIf { s -> p.clips.any { it === s } }
+        if (c == null) {
+            panel.addView(label("Tap a clip to edit it, or tap + to add media.", 13f).apply { gravity = Gravity.CENTER }, -1, -1)
+            return
+        }
+        val visual = c.type != "audio"
+        if (mode.isNotEmpty() && visual) { transformPanel(c); return }
+        val tools = mutableListOf(
+            item(R.drawable.i_split, "Split") { split() },
+            item(R.drawable.i_copy, "Duplicate") { edit { x -> p.clips.add(p.clips.indexOf(x), x.copy(start = x.start + x.len)) } },
+            item(R.drawable.i_delete, "Delete") { edit { p.clips.remove(it); timeline.selected = null } },
+            item(R.drawable.i_up, "Layer up") { edit { move(it, -1) } },
+            item(R.drawable.i_down, "Layer down") { edit { move(it, 1) } })
+        if (c.type != "image") tools.add(item(R.drawable.i_beat, "Beats") { beats() })
+        if (visual) {
+            tools.add(item(R.drawable.i_values, "Transform") { mode = "Move"; panel() })
+            tools.add(item(R.drawable.i_ease, "Easing") { ease() })
+            tools.add(item(R.drawable.i_copy, "Copy key") { copyKey() })
+            tools.add(item(R.drawable.i_paste, "Paste key") { pasteKey() })
+        }
+        tools.chunked(5).forEach { row ->
+            val line = LinearLayout(this)
+            row.forEach { line.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+            repeat(5 - row.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            panel.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+    }
+
+    private fun transformPanel(c: Clip) {
+        val top = LinearLayout(this)
+        listOf("Done", "Move", "Rotate", "Scale", "Opacity").forEach { name ->
+            top.addView(label(name, 14f, if (name == mode) Ui.NEON else 0xFFFFFFFF.toInt()).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(8))
+                setOnClickListener { mode = if (name == "Done") "" else name; panel() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        panel.addView(top)
+        val readout = label("", 13f, Ui.NEON).apply { gravity = Gravity.CENTER; setOnClickListener { values() } }
+        fun show() {
+            val v = c.valuesAt(timeline.time)
+            readout.text = when (mode) {
+                "Move" -> "X %.1f%%   Y %.1f%%".format(v[0] * 100, v[1] * 100)
+                "Rotate" -> "%.1f\u00B0".format(v[3])
+                "Scale" -> "%.1f%%".format(v[2] * 100)
+                else -> "%.0f%%".format(v[4] * 100)
+            } + "   (tap to type)"
+        }
+        fun ruler(index: Int) = Ruler(this, {
+            val inside = timeline.time >= c.start && timeline.time <= c.start + c.len
+            if (inside) { pause(); remember() } else toast("Put the green line inside the clip")
+            inside
+        }, { dx ->
+            val v = c.valuesAt(timeline.time).toMutableList()
+            v[index] = when (index) {
+                2 -> (v[2] + dx * 0.005f).coerceIn(0.05f, 10f)
+                3 -> v[3] + dx * 0.5f
+                4 -> (v[4] + dx * 0.004f).coerceIn(0f, 1f)
+                else -> v[index] + dx * 0.002f
+            }
+            put(c, v); sync(); show()
+        }, { store.save(p) })
+        val indexes = when (mode) { "Move" -> listOf(0, 1); "Rotate" -> listOf(3); "Scale" -> listOf(2); else -> listOf(4) }
+        indexes.forEach { i ->
+            if (mode == "Move") panel.addView(label(if (i == 0) "Left / right" else "Up / down (drag sideways)", 10f))
+            panel.addView(ruler(i), LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        show()
+        panel.addView(readout)
     }
 
     private fun tool(s: String, onTap: () -> Unit) = button(s, false, onTap).apply {
         textSize = 13f; gravity = Gravity.CENTER; setPadding(dp(12), dp(10), dp(12), dp(10))
     }
 
-    private fun icon(res: Int, name: String, onTap: () -> Unit) = ImageView(this).apply {
+    private fun icon(res: Int, name: String, onTap: () -> Unit): ImageView = ImageView(this).apply {
         setImageResource(res)
         contentDescription = name
         setPadding(dp(13), dp(9), dp(13), dp(9))
@@ -214,7 +295,7 @@ class ProjectActivity : Activity() {
     private fun remember() { undo.add(snapshot()); if (undo.size > 30) undo.removeAt(0); redo.clear() }
 
     private fun changed() {
-        store.save(p); sync()
+        store.save(p); sync(); panel()
     }
 
     private fun swap(from: ArrayList<List<Clip>>, to: ArrayList<List<Clip>>) {

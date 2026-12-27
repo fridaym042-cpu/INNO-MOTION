@@ -7,12 +7,13 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-data class Media(val uri: String, val type: String, val name: String)
+/** Times are milliseconds. off and beats are positions inside the source file. */
+data class Clip(val uri: String, val type: String, val name: String,
+    var start: Long, var len: Long, var off: Long, val max: Long, var beats: List<Long> = emptyList())
 
 data class Project(val id: String, var name: String, val fps: Int, val aspect: String, var modified: Long,
-    val media: MutableList<Media> = mutableListOf())
+    val clips: MutableList<Clip> = mutableListOf(), val old: List<Pair<String, String>> = emptyList())
 
-/** One JSON file per project. AtomicFile keeps the old copy if the app dies mid-write. */
 class ProjectStore(context: Context) {
     private val dir = File(context.filesDir, "projects").apply { mkdirs() }
     private fun file(id: String) = AtomicFile(File(dir, "$id.json"))
@@ -23,16 +24,29 @@ class ProjectStore(context: Context) {
 
     fun load(id: String): Project? = runCatching {
         val j = JSONObject(String(file(id).readFully()))
-        val a = j.optJSONArray("media") ?: JSONArray()
-        val media = MutableList(a.length()) { a.getJSONObject(it).let { m -> Media(m.getString("uri"), m.getString("type"), m.getString("name")) } }
-        Project(id, j.getString("name"), j.getInt("fps"), j.getString("aspect"), j.getLong("modified"), media)
+        val a = j.optJSONArray("clips") ?: JSONArray()
+        val clips = MutableList(a.length()) { i ->
+            val c = a.getJSONObject(i)
+            val b = c.getJSONArray("beats")
+            Clip(c.getString("uri"), c.getString("type"), c.getString("name"), c.getLong("start"),
+                c.getLong("len"), c.getLong("off"), c.getLong("max"), List(b.length()) { b.getLong(it) })
+        }
+        // Media imported in Stage 2, moved onto the timeline on first open.
+        val m = j.optJSONArray("media") ?: JSONArray()
+        val old = List(m.length()) { m.getJSONObject(it).getString("uri") to m.getJSONObject(it).getString("name") }
+        Project(id, j.getString("name"), j.getInt("fps"), j.getString("aspect"), j.getLong("modified"), clips, old)
     }.getOrNull()
 
     fun save(p: Project) {
         p.modified = System.currentTimeMillis()
-        val j = JSONObject().put("version", 1).put("name", p.name).put("fps", p.fps)
-            .put("aspect", p.aspect).put("modified", p.modified)
-        j.put("media", JSONArray(p.media.map { JSONObject().put("uri", it.uri).put("type", it.type).put("name", it.name) }))
+        val clips = JSONArray()
+        p.clips.forEach { c ->
+            clips.put(JSONObject().put("uri", c.uri).put("type", c.type).put("name", c.name).put("start", c.start)
+                .put("len", c.len).put("off", c.off).put("max", c.max).put("beats", JSONArray(c.beats)))
+        }
+        val j = JSONObject().put("version", 3).put("name", p.name).put("fps", p.fps)
+            .put("aspect", p.aspect).put("modified", p.modified).put("clips", clips)
+        if (p.clips.isEmpty()) j.put("media", JSONArray(p.old.map { JSONObject().put("uri", it.first).put("name", it.second) }))
         val f = file(p.id)
         val out = f.startWrite()
         try { out.write(j.toString().toByteArray()); f.finishWrite(out) }
@@ -44,8 +58,9 @@ class ProjectStore(context: Context) {
 
     fun duplicate(p: Project) {
         val c = create("${p.name} copy", p.fps, p.aspect)
-        c.media.addAll(p.media)
+        c.clips.addAll(p.clips.map { it.copy() })
         save(c)
     }
+
     fun delete(p: Project) = file(p.id).delete()
 }

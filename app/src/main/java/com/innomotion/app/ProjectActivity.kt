@@ -2,9 +2,7 @@ package com.innomotion.app
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -22,14 +20,9 @@ class ProjectActivity : Activity() {
     private val store by lazy { ProjectStore(this) }
     private lateinit var p: Project
     private lateinit var timeline: Timeline
-    private lateinit var video: VideoView
-    private lateinit var image: ImageView
+    private lateinit var stage: Stage
     private lateinit var clock: TextView
-    private lateinit var playButton: TextView
-    private var player: MediaPlayer? = null
-    private var videoUri = ""
-    private var imageUri = ""
-    private val audio = java.util.IdentityHashMap<Clip, MediaPlayer>()
+    private lateinit var playButton: ImageView
     private var playing = false
     private var last = 0L
     private val undo = ArrayList<List<Clip>>()
@@ -50,41 +43,66 @@ class ProjectActivity : Activity() {
         super.onCreate(savedInstanceState)
         p = store.load(intent.getStringExtra("id") ?: "") ?: return finish()
         window.statusBarColor = Ui.BG
-        video = VideoView(this)
-        image = ImageView(this)
         clock = label("", 13f, Ui.NEON)
         timeline = Timeline(this) { p.clips }
         timeline.onSeek = { pause(); sync() }
         timeline.beforeEdit = { pause(); remember() }
         timeline.afterEdit = { changed() }
+        val ratio = when (p.aspect) { "16:9" -> 16f / 9; "1:1" -> 1f; else -> 9f / 16 }
+        stage = Stage(this, ratio) { p.clips }
+        stage.onStart = { pause(); timeline.selected?.takeIf { it.type != "audio" }?.let { remember() } }
+        stage.onChange = { dx, dy, grow, turn ->
+            timeline.selected?.takeIf { it.type != "audio" }?.let { c ->
+                val v = c.valuesAt(timeline.time)
+                put(c, listOf(v[0] + dx, v[1] + dy, (v[2] * grow).coerceIn(0.05f, 10f), v[3] + turn, v[4]))
+                sync()
+            }
+        }
+        stage.onEnd = { store.save(p) }
         val preview = FrameLayout(this).apply {
             setBackgroundColor(0xFF000000.toInt())
-            addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-            addView(image, FrameLayout.LayoutParams(-1, -1))
+            addView(stage, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         }
-        video.setOnPreparedListener { player = it; sync() }
-        video.setOnErrorListener { _, _, _ -> toast("This video can't be played"); true }
-        playButton = tool("Play") { if (playing) pause() else play() }
+        playButton = icon(R.drawable.i_play, "Play") { if (playing) pause() else play() }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG) }
         root.addView(bar(tool("Back") { finish() }, clock, tool("+ Add") { pick() }))
         root.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(bar(tool("Undo") { swap(undo, redo) }, tool("Redo") { swap(redo, undo) },
-            tool("-1f") { step(-1) }, playButton, tool("+1f") { step(1) }))
-        root.addView(timeline, LinearLayout.LayoutParams(-1, dp(230)))
-        root.addView(HorizontalScrollView(this).apply {
-            addView(bar(tool("Split") { split() }, tool("Duplicate") { edit { c ->
-                p.clips.add(p.clips.indexOf(c), c.copy(start = c.start + c.len)) } },
-                tool("Delete") { edit { p.clips.remove(it); timeline.selected = null } },
-                tool("Layer up") { edit { move(it, -1) } }, tool("Layer down") { edit { move(it, 1) } },
-                tool("Auto beats") { beats() }))
-        })
+        root.addView(bar(icon(R.drawable.i_undo, "Undo") { swap(undo, redo) }, icon(R.drawable.i_back1, "Back one frame") { step(-1) },
+            playButton, icon(R.drawable.i_fwd1, "Forward one frame") { step(1) }, icon(R.drawable.i_redo, "Redo") { swap(redo, undo) }))
+        root.addView(timeline, LinearLayout.LayoutParams(-1, dp(180)))
+        root.addView(bar(item(R.drawable.i_split, "Split") { split() },
+            item(R.drawable.i_copy, "Copy") { edit { c -> p.clips.add(p.clips.indexOf(c), c.copy(start = c.start + c.len)) } },
+            item(R.drawable.i_delete, "Delete") { edit { p.clips.remove(it); timeline.selected = null } },
+            item(R.drawable.i_up, "Up") { edit { move(it, -1) } }, item(R.drawable.i_down, "Down") { edit { move(it, 1) } },
+            item(R.drawable.i_beat, "Beats") { beats() }))
+        root.addView(bar(item(R.drawable.i_key, "Keyframe") { toggleKey() }, item(R.drawable.i_ease, "Easing") { ease() },
+            item(R.drawable.i_copy, "Copy key") { copyKey() }, item(R.drawable.i_paste, "Paste key") { pasteKey() },
+            item(R.drawable.i_values, "Transform") { values() }))
         setContentView(root)
         if (p.clips.isEmpty()) p.old.forEach { add(Uri.parse(it.first), it.second) }
-        sync()
+        stage.post { sync() }
     }
 
     private fun tool(s: String, onTap: () -> Unit) = button(s, false, onTap).apply {
         textSize = 13f; gravity = Gravity.CENTER; setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
+
+    private fun icon(res: Int, name: String, onTap: () -> Unit) = ImageView(this).apply {
+        setImageResource(res)
+        contentDescription = name
+        setPadding(dp(13), dp(9), dp(13), dp(9))
+        val v = android.util.TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, v, true)
+        setBackgroundResource(v.resourceId)
+        setOnClickListener { onTap() }
+    }
+
+    private fun item(res: Int, name: String, onTap: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        minimumWidth = dp(52)
+        addView(icon(res, name, onTap))
+        addView(label(name, 10f).apply { gravity = Gravity.CENTER })
     }
 
     private fun bar(vararg views: View) = LinearLayout(this).apply {
@@ -96,14 +114,14 @@ class ProjectActivity : Activity() {
     private fun play() {
         if (p.clips.isEmpty()) return
         if (timeline.time >= timeline.end()) timeline.time = 0
-        playing = true; playButton.text = "Pause"
+        playing = true; playButton.setImageResource(R.drawable.i_pause)
         last = SystemClock.elapsedRealtime()
         handler.post(tick)
     }
 
     private fun pause() {
         if (!playing) return
-        playing = false; playButton.text = "Play"
+        playing = false; playButton.setImageResource(R.drawable.i_play)
         handler.removeCallbacks(tick)
         sync()
     }
@@ -114,52 +132,88 @@ class ProjectActivity : Activity() {
         sync()
     }
 
-    /** Preview shows the front-most picture layer. Layer compositing comes in Stage 4. */
     private fun sync() {
         val t = timeline.time
-        fun live(c: Clip) = t >= c.start && t < c.start + c.len
-        val top = p.clips.firstOrNull { it.type != "audio" && live(it) }
-        image.visibility = if (top?.type == "image") View.VISIBLE else View.GONE
-        video.visibility = if (top?.type == "video") View.VISIBLE else View.INVISIBLE
-        if (top?.type == "image" && imageUri != top.uri) runCatching {
-            image.setImageBitmap(ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, Uri.parse(top.uri))) { dec, info, _ ->
-                dec.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 960))
-            })
-            imageUri = top.uri
-        }
-        if (top?.type == "video") {
-            if (videoUri != top.uri) { videoUri = top.uri; player = null; video.setVideoURI(Uri.parse(top.uri)) }
-            else player?.let { follow(it, (t - top.start + top.off).toInt()) }
-        } else player?.let { runCatching { if (it.isPlaying) it.pause() } }
-        p.clips.filter { it.type == "audio" }.forEach { c ->
-            if (live(c)) {
-                val m = audio[c] ?: runCatching { MediaPlayer.create(this, Uri.parse(c.uri)) }.getOrNull()
-                    ?.also { audio[c] = it } ?: return@forEach
-                follow(m, (t - c.start + c.off).toInt())
-            } else audio[c]?.let { if (it.isPlaying) it.pause() }
-        }
+        stage.show(t, playing)
         clock.text = "%d:%05.2f".format(t / 60000, t % 60000 / 1000f)
         timeline.invalidate()
     }
 
-    private fun follow(m: MediaPlayer, at: Int) {
-        runCatching {
-            val drift = Math.abs(m.currentPosition - at)
-            if (!playing) {
-                if (m.isPlaying) m.pause()
-                if (drift > 15) m.seekTo(at.toLong(), MediaPlayer.SEEK_CLOSEST)
-            } else {
-                if (drift > 350) m.seekTo(at.toLong(), MediaPlayer.SEEK_CLOSEST)
-                if (!m.isPlaying) m.start()
+    private var copied: Key? = null
+
+    private fun keyHere(c: Clip) = c.keys.firstOrNull { Math.abs(it.t - c.source(timeline.time)) <= 500L / p.fps + 1 }
+
+    /** Writes to the keyframe at the playhead once a clip is animated, otherwise to the whole clip. */
+    private fun put(c: Clip, v: List<Float>, ease: Int? = null) {
+        if (c.keys.isEmpty()) { c.base = v; return }
+        val old = keyHere(c)
+        val key = Key(old?.t ?: c.source(timeline.time), v, ease ?: old?.ease ?: 0)
+        c.keys = (c.keys.filter { it !== old } + key).sortedBy { it.t }
+    }
+
+    private fun picture(action: (Clip) -> Unit) {
+        val c = timeline.selected?.takeIf { it.type != "audio" } ?: return toast("Tap a video or image clip first")
+        if (timeline.time < c.start || timeline.time > c.start + c.len) return toast("Put the green line inside the clip")
+        pause(); remember(); action(c); changed()
+    }
+
+    private fun toggleKey() = picture { c ->
+        val old = keyHere(c)
+        if (old != null) {
+            c.keys = c.keys.filter { it !== old }
+            if (c.keys.isEmpty()) c.base = old.v
+        } else c.keys = (c.keys + Key(c.source(timeline.time), c.valuesAt(timeline.time))).sortedBy { it.t }
+        Unit
+    }
+
+    private fun ease() = picture { c ->
+        val k = c.keys.lastOrNull { it.t <= c.source(timeline.time) + 40 }
+        if (k == null) toast("Add a keyframe first") else {
+            val next = (k.ease + 1) % EASES.size
+            c.keys = c.keys.map { if (it === k) it.copy(ease = next) else it }
+            toast(EASES[next])
+        }
+    }
+
+    private fun copyKey() {
+        copied = timeline.selected?.let { keyHere(it) }
+        toast(if (copied == null) "Put the green line on a diamond" else "Keyframe copied")
+    }
+
+    private fun pasteKey() {
+        val k = copied ?: return toast("Copy a keyframe first")
+        picture { c ->
+            val old = keyHere(c)
+            c.keys = (c.keys.filter { it !== old } + k.copy(t = c.source(timeline.time))).sortedBy { it.t }
+        }
+    }
+
+    private fun values() {
+        val c = timeline.selected?.takeIf { it.type != "audio" } ?: return toast("Tap a video or image clip first")
+        pause()
+        val v = c.valuesAt(timeline.time)
+        val names = listOf("X (% of width)", "Y (% of height)", "Scale (%)", "Rotation (degrees)", "Opacity (%)")
+        val factor = listOf(100f, 100f, 100f, 1f, 100f)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
+        val inputs = names.mapIndexed { i, n ->
+            box.addView(label(n, 12f))
+            EditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+                setText((v[i] * factor[i]).toString()); box.addView(this)
             }
         }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Transform")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Apply") { _, _ -> picture { clip ->
+                put(clip, List(5) { (inputs[it].text.toString().toFloatOrNull()?.div(factor[it])) ?: v[it] })
+            } }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun snapshot() = p.clips.map { it.copy() }
     private fun remember() { undo.add(snapshot()); if (undo.size > 30) undo.removeAt(0); redo.clear() }
 
     private fun changed() {
-        audio.values.forEach { it.release() }; audio.clear()
         store.save(p); sync()
     }
 
@@ -246,15 +300,13 @@ class ProjectActivity : Activity() {
     }
 
     override fun onPause() {
-        if (::timeline.isInitialized) { pause(); audio.values.forEach { it.release() }; audio.clear() }
+        if (::timeline.isInitialized) { pause(); stage.release() }
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
-        // The video surface is rebuilt after leaving the app.
-        videoUri = ""
-        if (::timeline.isInitialized) sync()
+        if (::timeline.isInitialized) stage.post { sync() }
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

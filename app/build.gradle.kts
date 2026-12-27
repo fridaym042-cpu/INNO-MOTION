@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "com.innomotion.app"
     compileSdk = 34
-    defaultConfig { applicationId = "com.innomotion.app"; minSdk = 29; targetSdk = 34; versionCode = 3; versionName = "0.3" }
+    defaultConfig { applicationId = "com.innomotion.app"; minSdk = 29; targetSdk = 34; versionCode = 5; versionName = "0.5" }
     signingConfigs.getByName("debug") {
         storeFile = file("debug.p12"); storeType = "pkcs12"
         storePassword = "android"; keyAlias = "inno"; keyPassword = "android"

@@ -7,9 +7,29 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+/** v = x, y (fractions of the canvas), scale, rotation, opacity. t is a source time. */
+data class Key(val t: Long, val v: List<Float>, val ease: Int = 0)
+val REST = listOf(0f, 0f, 1f, 0f, 1f)
+val EASES = listOf("Linear", "Ease in", "Ease out", "Ease in out")
+
+fun Clip.source(time: Long) = time - start + off
+
+fun Clip.valuesAt(time: Long): List<Float> {
+    if (keys.isEmpty()) return base
+    val t = source(time)
+    val next = keys.indexOfFirst { it.t > t }
+    if (next == 0) return keys.first().v
+    if (next < 0) return keys.last().v
+    val a = keys[next - 1]; val b = keys[next]
+    val q = (t - a.t).toFloat() / (b.t - a.t)
+    val e = when (a.ease) { 1 -> q * q * q; 2 -> 1 - (1 - q) * (1 - q) * (1 - q); 3 -> q * q * (3 - 2 * q); else -> q }
+    return List(5) { a.v[it] + (b.v[it] - a.v[it]) * e }
+}
+
 /** Times are milliseconds. off and beats are positions inside the source file. */
 data class Clip(val uri: String, val type: String, val name: String,
-    var start: Long, var len: Long, var off: Long, val max: Long, var beats: List<Long> = emptyList())
+    var start: Long, var len: Long, var off: Long, val max: Long, var beats: List<Long> = emptyList(),
+    var base: List<Float> = REST, var keys: List<Key> = emptyList())
 
 data class Project(val id: String, var name: String, val fps: Int, val aspect: String, var modified: Long,
     val clips: MutableList<Clip> = mutableListOf(), val old: List<Pair<String, String>> = emptyList())
@@ -28,8 +48,11 @@ class ProjectStore(context: Context) {
         val clips = MutableList(a.length()) { i ->
             val c = a.getJSONObject(i)
             val b = c.getJSONArray("beats")
+            fun floats(x: JSONArray?) = if (x == null) REST else List(5) { x.getDouble(it).toFloat() }
+            val k = c.optJSONArray("keys") ?: JSONArray()
+            val keys = List(k.length()) { n -> k.getJSONObject(n).let { Key(it.getLong("t"), floats(it.getJSONArray("v")), it.getInt("e")) } }
             Clip(c.getString("uri"), c.getString("type"), c.getString("name"), c.getLong("start"),
-                c.getLong("len"), c.getLong("off"), c.getLong("max"), List(b.length()) { b.getLong(it) })
+                c.getLong("len"), c.getLong("off"), c.getLong("max"), List(b.length()) { b.getLong(it) }, floats(c.optJSONArray("base")), keys)
         }
         // Media imported in Stage 2, moved onto the timeline on first open.
         val m = j.optJSONArray("media") ?: JSONArray()
@@ -42,7 +65,9 @@ class ProjectStore(context: Context) {
         val clips = JSONArray()
         p.clips.forEach { c ->
             clips.put(JSONObject().put("uri", c.uri).put("type", c.type).put("name", c.name).put("start", c.start)
-                .put("len", c.len).put("off", c.off).put("max", c.max).put("beats", JSONArray(c.beats)))
+                .put("len", c.len).put("off", c.off).put("max", c.max).put("beats", JSONArray(c.beats))
+                .put("base", JSONArray(c.base))
+                .put("keys", JSONArray(c.keys.map { JSONObject().put("t", it.t).put("v", JSONArray(it.v)).put("e", it.ease) })))
         }
         val j = JSONObject().put("version", 3).put("name", p.name).put("fps", p.fps)
             .put("aspect", p.aspect).put("modified", p.modified).put("clips", clips)

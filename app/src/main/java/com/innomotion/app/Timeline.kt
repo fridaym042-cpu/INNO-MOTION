@@ -25,7 +25,8 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
     private val rowH = 44 * d
     private val top = 26 * d
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var mode = 0 // 0 scroll, 1 move, 2 trim start, 3 trim end
+    private var mode = 0 // 0 scroll, 1 move, 2 trim start, 3 trim end, 4 keyframe
+    private var key: Key? = null
     private var edited = false
     private var drag = 0f
     private var origin = Clip("", "", "", 0, 0, 0, 0)
@@ -47,6 +48,12 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
             c.drawText(clip.name, maxOf(r.left, 0f) + 16 * d, r.top + 16 * d, paint)
             paint.color = 0xFFFFD84D.toInt()
             clip.beats.forEach { c.drawCircle(x(clip.start + it - clip.off), r.bottom - 6 * d, 3 * d, paint) }
+            clip.keys.filter { it.t >= clip.off && it.t <= clip.off + clip.len }.forEach {
+                val kx = x(clip.start + it.t - clip.off); val ky = r.bottom - 14 * d
+                c.save(); c.rotate(45f, kx, ky)
+                paint.color = 0xFF00FF9C.toInt(); c.drawRect(kx - 5 * d, ky - 5 * d, kx + 5 * d, ky + 5 * d, paint)
+                c.restore()
+            }
             c.restore()
             if (clip === selected) {
                 paint.color = -1; paint.style = Paint.Style.STROKE; paint.strokeWidth = 2 * d
@@ -94,9 +101,22 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
             } else 0
             if (s != null) origin = s.copy()
             drag = 0f; edited = false
+            key = null
+            val row = clipAt(e.x, e.y)
+            if (row != null && e.y > top + clips().indexOf(row) * rowH - scrollRows + rowH / 2) {
+                key = row.keys.filter { abs(e.x - x(row.start + it.t - row.off)) < 12 * d }
+                    .minByOrNull { abs(e.x - x(row.start + it.t - row.off)) }
+                if (key != null) { mode = 4; selected = row; onSelect() }
+            }
             return true
         }
-        override fun onSingleTapUp(e: MotionEvent): Boolean { selected = clipAt(e.x, e.y); onSelect(); invalidate(); return true }
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            val k = key
+            selected = clipAt(e.x, e.y) ?: selected.takeIf { k != null }
+            val s = selected
+            if (k != null && s != null) { time = s.start + k.t - s.off; onSeek() }
+            onSelect(); invalidate(); return true
+        }
         override fun onScroll(a: MotionEvent?, b: MotionEvent, dx: Float, dy: Float): Boolean {
             val s = selected
             if (mode == 0 || s == null) {
@@ -108,6 +128,16 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
                 drag -= dx
                 val delta = ms(drag)
                 when (mode) {
+                    4 -> key?.let { k ->
+                        var at = time + ms(b.x - width / 2f)
+                        val near = (s.beats.map { s.start + it - s.off } + time).minByOrNull { abs(it - at) }
+                        if (near != null && abs(near - at) <= ms(8 * d)) at = near
+                        val moved = k.copy(t = s.source(at.coerceIn(s.start, s.start + s.len)))
+                        if (s.keys.none { it !== k && abs(it.t - moved.t) < 15 }) {
+                            s.keys = (s.keys.filter { it !== k } + moved).sortedBy { it.t }
+                            key = moved
+                        }
+                    }
                     1 -> s.start = maxOf(0, snap(origin.start + delta, s))
                     2 -> {
                         val cut = (snap(origin.start + delta, s) - origin.start)

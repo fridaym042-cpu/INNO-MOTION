@@ -22,6 +22,7 @@ class ProjectActivity : Activity() {
     private lateinit var timeline: Timeline
     private lateinit var stage: Stage
     private lateinit var panel: LinearLayout
+    private lateinit var addButton: ImageView
     private var mode = ""
     private val panelColor = 0xFF17181C.toInt()
     private var audioOnly = false
@@ -73,20 +74,29 @@ class ProjectActivity : Activity() {
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(panelColor) }
         header.addView(tinted(R.drawable.i_backarrow, "Back") { finish() })
         header.addView(label(p.name, 15f).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(tinted(R.drawable.i_undo, "Undo") { swap(undo, redo) })
-        header.addView(tinted(R.drawable.i_redo, "Redo") { swap(redo, undo) })
-        header.addView(tinted(R.drawable.i_export, "Export, not available yet") { toast("Video export isn't built yet") }.apply { alpha = 0.4f })
+        header.addView(tinted(R.drawable.i_export, "Export, not available yet") { toast("Video export isn't built yet") }.apply {
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setStroke(dp(1), Ui.NEON) }
+            elevation = dp(4).toFloat(); alpha = 0.6f })
+        header.addView(label("INNO MOTION", 12f, Ui.NEON).apply { setPadding(dp(8), 0, dp(10), 0) })
         root.addView(header)
         root.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
         val controls = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(panelColor) }
-        controls.addView(clock.apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        listOf(tinted(R.drawable.i_undo, "Undo") { swap(undo, redo) }, tinted(R.drawable.i_redo, "Redo") { swap(redo, undo) })
+            .forEach { controls.addView(it) }
+        controls.addView(clock.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
         listOf(tinted(R.drawable.i_back1, "Back one frame") { step(-1) }, playButton,
-            tinted(R.drawable.i_fwd1, "Forward one frame") { step(1) }, tinted(R.drawable.i_key, "Keyframe") { toggleKey() },
-            tinted(R.drawable.i_minus, "Zoom out") { timeline.zoom(0.7f) }, tinted(R.drawable.i_plus, "Zoom in") { timeline.zoom(1.4f) })
+            tinted(R.drawable.i_fwd1, "Forward one frame") { step(1) }, tinted(R.drawable.i_key, "Keyframe") { toggleKey() })
             .forEach { controls.addView(it) }
         playButton.setPadding(dp(10), dp(8), dp(10), dp(8))
         root.addView(controls)
-        root.addView(timeline, LinearLayout.LayoutParams(-1, dp(180)))
+        val area = FrameLayout(this)
+        area.addView(timeline, FrameLayout.LayoutParams(-1, -1))
+        addButton = tinted(R.drawable.i_plus, "Add layer") { mode = "add"; panel() }.apply {
+            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xFF14B8A6.toInt()) }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        area.addView(addButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(16), dp(16)) })
+        root.addView(area, LinearLayout.LayoutParams(-1, dp(250)))
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(panelColor); setPadding(dp(4), dp(4), dp(4), dp(4)) }
         root.addView(panel)
         stage.selected = { timeline.selected }
@@ -100,41 +110,87 @@ class ProjectActivity : Activity() {
     private fun panel() {
         panel.removeAllViews()
         val c = timeline.selected?.takeIf { s -> p.clips.any { it === s } }
-        panel.layoutParams?.let { it.height = dp(if (c == null) 62 else 190); panel.layoutParams = it }
+        if (c == null && mode != "add") mode = ""
+        val open = c != null || mode == "add"
+        addButton.visibility = if (open) View.GONE else View.VISIBLE
+        (addButton.parent as View).let { a -> a.layoutParams?.let { it.height = dp(if (open) 180 else 250); a.layoutParams = it } }
+        panel.visibility = if (open) View.VISIBLE else View.GONE
+        panel.layoutParams?.let { it.height = dp(210); panel.layoutParams = it }
         if (c == null) {
-            row(listOf(item(R.drawable.i_plus, "Media") { audioOnly = false; pick() },
-                item(R.drawable.i_beat, "Audio") { audioOnly = true; pick() },
-                item(R.drawable.i_text, "Text") { textDialog(null) },
-                item(R.drawable.i_shape, "Shapes") { shapes() },
-                item(R.drawable.i_values, "Effects") { effects() },
-                item(R.drawable.i_ease, "Animation") { animations() }), 6)
+            if (!open) return
+            row(listOf(item(R.drawable.i_plus, "Media") { mode = ""; audioOnly = false; pick() },
+                item(R.drawable.i_beat, "Audio") { mode = ""; audioOnly = true; pick() },
+                item(R.drawable.i_text, "Text") { mode = ""; textDialog(null) }), 3)
+            row(listOf(item(R.drawable.i_shape, "Shape") { mode = ""; shapes() },
+                item(R.drawable.i_backarrow, "Close") { mode = ""; panel() }), 3)
             return
         }
         val visual = c.type != "audio"
+        if (mode == "beats") {
+            row(listOf(item(R.drawable.i_plus, "Add / remove beat") { markBeat() },
+                item(R.drawable.i_beat, "Auto beats") { beats() },
+                item(R.drawable.i_delete, "Clear all") { remember(); c.beats = emptyList(); changed() },
+                item(R.drawable.i_backarrow, "Done") { mode = ""; panel() }), 4)
+            row(listOf(playButtonCopy()), 1)
+            return
+        }
+        if (mode == "volume") {
+            panel.addView(label("Volume", 14f, Ui.NEON))
+            panel.addView(SeekBar(this).apply {
+                max = 100; progress = (c.vol * 100).toInt()
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(bar: SeekBar) { remember() }
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) { if (fromUser) { c.vol = value / 100f; sync() } }
+                    override fun onStopTrackingTouch(bar: SeekBar) { store.save(p) }
+                })
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            row(listOf(item(R.drawable.i_backarrow, "Done") { mode = ""; panel() }), 1)
+            return
+        }
         if (mode.isNotEmpty() && visual) { transformPanel(c); return }
-        val tools = mutableListOf(
+        row(listOf(item(R.drawable.i_backarrow, "Back") { timeline.selected = null; mode = ""; panel(); sync() },
             item(R.drawable.i_split, "Split") { split() },
             item(R.drawable.i_copy, "Duplicate") { edit { x -> p.clips.add(p.clips.indexOf(x), x.copy(start = x.start + x.len)) } },
-            item(R.drawable.i_delete, "Delete") { edit { p.clips.remove(it); timeline.selected = null } },
-            item(R.drawable.i_up, "Layer up") { edit { move(it, -1) } },
-            item(R.drawable.i_down, "Layer down") { edit { move(it, 1) } })
-        if (c.type == "video" || c.type == "audio") tools.add(item(R.drawable.i_beat, "Beats") { beats() })
-        if (visual) {
-            tools.add(item(R.drawable.i_values, "Transform") { mode = "Move"; panel() })
-            tools.add(item(R.drawable.i_ease, "Easing") { ease() })
-            tools.add(item(R.drawable.i_copy, "Copy key") { copyKey() })
-            tools.add(item(R.drawable.i_paste, "Paste key") { pasteKey() })
-        }
-        if (c.type == "text") tools.add(item(R.drawable.i_text, "Edit text") { textDialog(c) })
-        if (c.type == "text" || c.type == "shape") tools.add(item(R.drawable.i_shape, "Color") { edit { x ->
+            item(R.drawable.i_up, "Up") { edit { move(it, -1) } },
+            item(R.drawable.i_down, "Down") { edit { move(it, 1) } },
+            item(R.drawable.i_delete, "Delete") { edit { p.clips.remove(it); timeline.selected = null } }), 6)
+        row(listOf(item(R.drawable.i_split, "Trim start") { trim(true) }, item(R.drawable.i_split, "Trim end") { trim(false) }), 2)
+        val tools = mutableListOf<View>()
+        if (c.type == "video" || c.type == "audio") tools.add(tile(R.drawable.i_values, "Volume") { mode = "volume"; panel() })
+        if (visual) tools.add(tile(R.drawable.i_values, "Move & Transform") { mode = "Move"; panel() })
+        if (c.type == "text" || c.type == "shape") tools.add(tile(R.drawable.i_shape, "Color & Fill") { edit { x ->
             val colors = listOf("#FFFFFF", "#00FF9C", "#FF3B5C", "#FFD84D", "#3B82FF", "#000000")
             x.uri = colors[(colors.indexOf(x.uri) + 1) % colors.size] } })
+        if (c.type == "text") tools.add(tile(R.drawable.i_text, "Edit Text") { textDialog(c) })
+        if (c.type == "video" || c.type == "audio") tools.add(tile(R.drawable.i_beat, "Beat Marks") { mode = "beats"; panel() })
         if (visual) {
-            tools.add(item(R.drawable.i_values, "Effects") { effects() })
-            tools.add(item(R.drawable.i_ease, "Animation") { animations() })
+            tools.add(tile(R.drawable.i_values, "Effects") { effects() })
+            tools.add(tile(R.drawable.i_ease, "Animation") { animations() })
+            tools.add(tile(R.drawable.i_ease, "Easing") { ease() })
+            tools.add(tile(R.drawable.i_copy, "Copy Key") { copyKey() })
+            tools.add(tile(R.drawable.i_paste, "Paste Key") { pasteKey() })
         }
-        tools.add(item(R.drawable.i_plus, "Deselect") { timeline.selected = null; panel(); sync() }.apply { getChildAt(0).rotation = 45f })
-        tools.chunked(5).forEach { row(it, 5) }
+        tools.chunked(3).forEach { row(it, 3) }
+    }
+
+    private fun tile(res: Int, name: String, onTap: () -> Unit) = item(res, name, onTap).apply {
+        gravity = Gravity.CENTER
+        val colors = intArrayOf(0xFF00FF9C.toInt(), 0xFF38BDF8.toInt(), 0xFFFF5CA8.toInt(), 0xFFFFD84D.toInt(), 0xFFB388FF.toInt(), 0xFFFF8A4C.toInt())
+        val accent = colors[Math.floorMod(name.hashCode(), colors.size)]
+        (getChildAt(0) as ImageView).setColorFilter(accent)
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor((accent and 0x00FFFFFF) or 0x26000000); setStroke(dp(3), 0xFF17181C.toInt()) }
+    }
+
+    private fun playButtonCopy() = tile(R.drawable.i_play, "Play / pause, tap beats as you listen") { if (playing) pause() else play() }
+
+    private fun markBeat() {
+        val c = timeline.selected ?: return
+        if (timeline.time < c.start || timeline.time > c.start + c.len) return toast("Put the line inside the clip")
+        val at = c.source(timeline.time)
+        remember()
+        val near = c.beats.firstOrNull { Math.abs(it - at) < 100 }
+        c.beats = if (near != null) c.beats.filter { it != near } else (c.beats + at).sorted()
+        store.save(p); timeline.invalidate()
     }
 
     private fun row(row: List<View>, columns: Int) {
@@ -194,7 +250,8 @@ class ProjectActivity : Activity() {
         val top = LinearLayout(this)
         listOf("Done", "Move", "Rotate", "Scale", "Opacity").forEach { name ->
             top.addView(label(name, 14f, if (name == mode) Ui.NEON else 0xFFFFFFFF.toInt()).apply {
-                gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(8))
+                gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(8)); contentDescription = name
+                text = when (name) { "Done" -> "\u2713"; "Move" -> "\u2725"; "Rotate" -> "\u27F3"; "Scale" -> "\u2922"; else -> "\u25D0" }; textSize = 24f
                 setOnClickListener { mode = if (name == "Done") "" else name; panel() }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -209,24 +266,34 @@ class ProjectActivity : Activity() {
                 else -> "%.0f%%".format(v[4] * 100)
             } + "   (tap to type)"
         }
-        fun ruler(index: Int) = Ruler(this, {
-            val inside = timeline.time >= c.start && timeline.time <= c.start + c.len
-            if (inside) { pause(); remember() } else toast("Put the green line inside the clip")
-            inside
-        }, { dx ->
-            val v = c.valuesAt(timeline.time).toMutableList()
-            v[index] = when (index) {
-                2 -> (v[2] + dx * 0.005f).coerceIn(0.05f, 10f)
-                3 -> v[3] + dx * 0.5f
-                4 -> (v[4] + dx * 0.004f).coerceIn(0f, 1f)
-                else -> v[index] + dx * 0.002f
+        fun slider(index: Int): SeekBar {
+            val low = when (index) { 0, 1 -> -1f; 2 -> 0.05f; 3 -> -180f; else -> 0f }
+            val high = when (index) { 0, 1 -> 1f; 2 -> 4f; 3 -> 180f; else -> 1f }
+            var editing = false
+            return SeekBar(this).apply {
+                max = 1000
+                progress = ((c.valuesAt(timeline.time)[index] - low) / (high - low) * 1000).toInt().coerceIn(0, 1000)
+                progressTintList = android.content.res.ColorStateList.valueOf(Ui.NEON)
+                thumbTintList = progressTintList
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(bar: SeekBar) {
+                        editing = timeline.time >= c.start && timeline.time <= c.start + c.len
+                        if (editing) { pause(); remember() } else toast("Put the green line inside the clip")
+                    }
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                        if (!fromUser || !editing) return
+                        val v = c.valuesAt(timeline.time).toMutableList()
+                        v[index] = low + (high - low) * value / 1000f
+                        put(c, v); sync(); show()
+                    }
+                    override fun onStopTrackingTouch(bar: SeekBar) { if (editing) store.save(p); editing = false }
+                })
             }
-            put(c, v); sync(); show()
-        }, { store.save(p) })
+        }
         val indexes = when (mode) { "Move" -> listOf(0, 1); "Rotate" -> listOf(3); "Scale" -> listOf(2); else -> listOf(4) }
         indexes.forEach { i ->
-            if (mode == "Move") panel.addView(label(if (i == 0) "Left / right" else "Up / down (drag sideways)", 10f))
-            panel.addView(ruler(i), LinearLayout.LayoutParams(-1, 0, 1f))
+            if (mode == "Move") panel.addView(label(if (i == 0) "Left / right" else "Up / down", 12f))
+            panel.addView(slider(i), LinearLayout.LayoutParams(-1, 0, 1f))
         }
         show()
         panel.addView(readout)
@@ -383,6 +450,15 @@ class ProjectActivity : Activity() {
         val i = p.clips.indexOf(c)
         val j = (i + by).coerceIn(0, p.clips.lastIndex)
         p.clips.removeAt(i); p.clips.add(j, c)
+    }
+
+    private fun trim(start: Boolean) {
+        val c = timeline.selected ?: return
+        val cut = timeline.time - c.start
+        if (cut < 100 || cut > c.len - 100) return toast("Put the green line inside the clip")
+        edit {
+            if (start) { it.start += cut; it.off += cut; it.len -= cut } else it.len = cut
+        }
     }
 
     private fun split() {

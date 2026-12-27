@@ -99,6 +99,7 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
         }
         val m = l.player ?: return
         if (!l.ready) return
+        l.player?.setVolume(c.vol, c.vol)
         runCatching {
             val at = (time - c.start + c.off).toInt().coerceAtLeast(0)
             val drift = abs(m.currentPosition - at)

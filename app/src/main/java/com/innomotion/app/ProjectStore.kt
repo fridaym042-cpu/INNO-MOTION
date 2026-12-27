@@ -29,7 +29,7 @@ fun Clip.valuesAt(time: Long): List<Float> {
 /** Times are milliseconds. off and beats are positions inside the source file. */
 data class Clip(var uri: String, val type: String, var name: String,
     var start: Long, var len: Long, var off: Long, val max: Long, var beats: List<Long> = emptyList(),
-    var base: List<Float> = REST, var keys: List<Key> = emptyList(), var fx: Int = 0)
+    var base: List<Float> = REST, var keys: List<Key> = emptyList(), var fx: Int = 0, var vol: Float = 1f)
 
 data class Project(val id: String, var name: String, val fps: Int, val aspect: String, var modified: Long,
     val clips: MutableList<Clip> = mutableListOf(), val old: List<Pair<String, String>> = emptyList())
@@ -52,7 +52,7 @@ class ProjectStore(context: Context) {
             val k = c.optJSONArray("keys") ?: JSONArray()
             val keys = List(k.length()) { n -> k.getJSONObject(n).let { Key(it.getLong("t"), floats(it.getJSONArray("v")), it.getInt("e")) } }
             Clip(c.getString("uri"), c.getString("type"), c.getString("name"), c.getLong("start"),
-                c.getLong("len"), c.getLong("off"), c.getLong("max"), List(b.length()) { b.getLong(it) }, floats(c.optJSONArray("base")), keys, c.optInt("fx"))
+                c.getLong("len"), c.getLong("off"), c.getLong("max"), List(b.length()) { b.getLong(it) }, floats(c.optJSONArray("base")), keys, c.optInt("fx"), c.optDouble("vol", 1.0).toFloat())
         }
         // Media imported in Stage 2, moved onto the timeline on first open.
         val m = j.optJSONArray("media") ?: JSONArray()
@@ -66,7 +66,7 @@ class ProjectStore(context: Context) {
         p.clips.forEach { c ->
             clips.put(JSONObject().put("uri", c.uri).put("type", c.type).put("name", c.name).put("start", c.start)
                 .put("len", c.len).put("off", c.off).put("max", c.max).put("beats", JSONArray(c.beats))
-                .put("base", JSONArray(c.base)).put("fx", c.fx)
+                .put("base", JSONArray(c.base)).put("fx", c.fx).put("vol", c.vol.toDouble())
                 .put("keys", JSONArray(c.keys.map { JSONObject().put("t", it.t).put("v", JSONArray(it.v)).put("e", it.ease) })))
         }
         val j = JSONObject().put("version", 3).put("name", p.name).put("fps", p.fps)

@@ -42,13 +42,13 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
             val y = top + i * rowH - scrollRows
             if (y < top - rowH || y > height) return@forEachIndexed
             val r = RectF(x(clip.start), y + 3 * d, x(clip.start + clip.len), y + rowH - 3 * d)
-            paint.color = when (clip.type) { "audio" -> 0xFF0E6B55.toInt(); "image" -> 0xFF6B3FA0.toInt(); "text" -> 0xFF9A5B13.toInt(); "shape" -> 0xFF8C2F55.toInt(); else -> 0xFF2558A8.toInt() }
+            paint.color = when (clip.type) { "audio" -> 0xFF0E6B55.toInt(); "image" -> 0xFF6B3FA0.toInt(); "text" -> 0xFF9A5B13.toInt(); "shape" -> 0xFF8C2F55.toInt(); else -> 0xFF0EA5E9.toInt() }
             c.drawRoundRect(r, 8 * d, 8 * d, paint)
             c.save(); c.clipRect(r)
             paint.color = -1; paint.textSize = 12 * d
             c.drawText("${clip.type.uppercase()}  ${clip.name}", maxOf(r.left, 0f) + 16 * d, r.top + 16 * d, paint)
             paint.color = 0xFFFFD84D.toInt()
-            clip.beats.forEach { c.drawCircle(x(clip.start + it - clip.off), r.bottom - 6 * d, 3 * d, paint) }
+            clip.beats.forEach { c.drawCircle(x(clip.start + it - clip.off), r.bottom - 7 * d, 4.5f * d, paint) }
             clip.keys.filter { it.t >= clip.off && it.t <= clip.off + clip.len }.forEach {
                 val kx = x(clip.start + it.t - clip.off); val ky = r.bottom - 14 * d
                 c.save(); c.rotate(45f, kx, ky)
@@ -63,6 +63,13 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
                 c.drawRoundRect(r.left - 6 * d, r.top, r.left + 6 * d, r.bottom, 4 * d, 4 * d, paint)
                 c.drawRoundRect(r.right - 6 * d, r.top, r.right + 6 * d, r.bottom, 4 * d, 4 * d, paint)
             }
+        }
+        clips().forEachIndexed { i, clip ->
+            val y = top + i * rowH - scrollRows
+            paint.color = if (clip === selected) 0xFF14B8A6.toInt() else 0xFF26282F.toInt()
+            c.drawRoundRect(4 * d, y + 3 * d, 40 * d, y + rowH - 3 * d, 6 * d, 6 * d, paint)
+            paint.color = -1; paint.textSize = 14 * d
+            c.drawText(clip.type.take(1).uppercase(), 17 * d, y + 27 * d, paint)
         }
         paint.color = 0xFF0B1020.toInt(); c.drawRect(0f, 0f, width.toFloat(), top, paint)
         paint.color = 0xFF8A93B0.toInt(); paint.textSize = 10 * d
@@ -114,6 +121,10 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             // A tap on the ruler moves the playhead.
             if (e.y < top) { time = (time + ms(e.x - width / 2f)).coerceIn(0, end()); onSeek(); return true }
+            if (e.x < 44 * d) {
+                selected = clips().getOrNull(((e.y - top + scrollRows) / rowH).toInt())
+                onSelect(); invalidate(); return true
+            }
             val k = key
             selected = clipAt(e.x, e.y) ?: selected.takeIf { k != null }
             val s = selected

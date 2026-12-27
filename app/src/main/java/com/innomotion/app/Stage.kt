@@ -13,7 +13,7 @@ import kotlin.math.*
 
 /** Composites every live layer with its transform. Drag, pinch and twist edit the selected one. */
 class Stage(context: Context, private val ratio: Float, private val clips: () -> List<Clip>) : FrameLayout(context) {
-    private class Layer(var view: View? = null, var player: MediaPlayer? = null, var ready: Boolean = false)
+    private class Layer(var view: View? = null, var player: MediaPlayer? = null, var ready: Boolean = false, var fx: Int = 0)
     private val layers = IdentityHashMap<Clip, Layer>()
     private var time = 0L
     private var playing = false
@@ -78,7 +78,20 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
     private fun update(c: Clip, l: Layer, order: Int) {
         val live = time >= c.start && time < c.start + c.len
         l.view?.let {
-            val v = c.valuesAt(time)
+            val v = c.valuesAt(time).toMutableList()
+            if (c.fx == 4) v[0] += 0.015f * sin(time / 18f)
+            if (c.fx == 5) v[2] *= 1f + 0.08f * abs(sin(time / 160f))
+            (it as? android.widget.TextView)?.let { t -> if (t.text.toString() != c.name) t.text = c.name; t.setTextColor(android.graphics.Color.parseColor(c.uri)) }
+            if (c.type == "shape" && it.tag != c.uri + width) {
+                it.tag = c.uri + width
+                val side = (width * 0.3f).toInt()
+                if (it.layoutParams.width != side) it.layoutParams = LayoutParams(side, side, Gravity.CENTER)
+                it.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = if (c.name == "Circle") android.graphics.drawable.GradientDrawable.OVAL else android.graphics.drawable.GradientDrawable.RECTANGLE
+                    setColor(android.graphics.Color.parseColor(c.uri))
+                }
+            }
+            if (l.fx != c.fx) { l.fx = c.fx; tint(it, c.fx) }
             it.translationZ = order.toFloat()
             it.translationX = v[0] * width; it.translationY = v[1] * height
             it.scaleX = v[2]; it.scaleY = v[2]; it.rotation = v[3]
@@ -99,6 +112,18 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
         }
     }
 
+    /** 1 black and white, 2 sepia, 3 invert. */
+    private fun tint(v: View, fx: Int) {
+        val m = android.graphics.ColorMatrix()
+        when (fx) {
+            1 -> m.setSaturation(0f)
+            2 -> { m.setSaturation(0f); m.postConcat(android.graphics.ColorMatrix().apply { setScale(1.2f, 1f, 0.7f, 1f) }) }
+            3 -> m.set(floatArrayOf(-1f,0f,0f,0f,255f, 0f,-1f,0f,0f,255f, 0f,0f,-1f,0f,255f, 0f,0f,0f,1f,0f))
+        }
+        val paint = android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(m) }
+        if (v is TextureView) v.setLayerPaint(paint) else v.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+    }
+
     private fun make(c: Clip): Layer {
         val l = Layer()
         layers[c] = l
@@ -111,6 +136,11 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
                         d.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 960))
                     })
                 }
+                "text" -> l.view = android.widget.TextView(context).apply {
+                    textSize = 32f; typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+                    layoutParams = LayoutParams(-2, -2, Gravity.CENTER)
+                }
+                "shape" -> l.view = View(context).apply { layoutParams = LayoutParams((this@Stage.width * 0.3f).toInt(), (this@Stage.width * 0.3f).toInt(), Gravity.CENTER) }
                 else -> l.view = TextureView(context).apply {
                     isOpaque = false
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -134,7 +164,7 @@ class Stage(context: Context, private val ratio: Float, private val clips: () ->
                     }
                 }
             }
-            l.view?.let { addView(it, LayoutParams(-1, -1, Gravity.CENTER)) }
+            l.view?.let { addView(it, it.layoutParams as? LayoutParams ?: LayoutParams(-1, -1, Gravity.CENTER)) }
         }
         return l
     }

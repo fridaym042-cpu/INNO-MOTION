@@ -33,6 +33,7 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
 
     private fun x(ms: Long) = width / 2f + (ms - time) * pxPerSec / 1000f
     private fun ms(px: Float) = (px * 1000f / pxPerSec).toLong()
+    fun zoom(by: Float) { pxPerSec = (pxPerSec * by).coerceIn(15 * d, 600 * d); invalidate() }
     fun end() = clips().maxOfOrNull { it.start + it.len } ?: 0L
 
     override fun onDraw(c: Canvas) {
@@ -41,11 +42,11 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
             val y = top + i * rowH - scrollRows
             if (y < top - rowH || y > height) return@forEachIndexed
             val r = RectF(x(clip.start), y + 3 * d, x(clip.start + clip.len), y + rowH - 3 * d)
-            paint.color = when (clip.type) { "audio" -> 0xFF0E6B55.toInt(); "image" -> 0xFF6B3FA0.toInt(); else -> 0xFF2558A8.toInt() }
+            paint.color = when (clip.type) { "audio" -> 0xFF0E6B55.toInt(); "image" -> 0xFF6B3FA0.toInt(); "text" -> 0xFF9A5B13.toInt(); "shape" -> 0xFF8C2F55.toInt(); else -> 0xFF2558A8.toInt() }
             c.drawRoundRect(r, 8 * d, 8 * d, paint)
             c.save(); c.clipRect(r)
             paint.color = -1; paint.textSize = 12 * d
-            c.drawText(clip.name, maxOf(r.left, 0f) + 16 * d, r.top + 16 * d, paint)
+            c.drawText("${clip.type.uppercase()}  ${clip.name}", maxOf(r.left, 0f) + 16 * d, r.top + 16 * d, paint)
             paint.color = 0xFFFFD84D.toInt()
             clip.beats.forEach { c.drawCircle(x(clip.start + it - clip.off), r.bottom - 6 * d, 3 * d, paint) }
             clip.keys.filter { it.t >= clip.off && it.t <= clip.off + clip.len }.forEach {
@@ -111,6 +112,8 @@ class Timeline(context: Context, private val clips: () -> List<Clip>) : View(con
             return true
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean {
+            // A tap on the ruler moves the playhead.
+            if (e.y < top) { time = (time + ms(e.x - width / 2f)).coerceIn(0, end()); onSeek(); return true }
             val k = key
             selected = clipAt(e.x, e.y) ?: selected.takeIf { k != null }
             val s = selected

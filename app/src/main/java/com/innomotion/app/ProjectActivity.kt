@@ -23,6 +23,8 @@ class ProjectActivity : Activity() {
     private lateinit var stage: Stage
     private lateinit var panel: LinearLayout
     private var mode = ""
+    private val panelColor = 0xFF17181C.toInt()
+    private var audioOnly = false
     private lateinit var clock: TextView
     private lateinit var playButton: ImageView
     private var playing = false
@@ -44,7 +46,7 @@ class ProjectActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         p = store.load(intent.getStringExtra("id") ?: "") ?: return finish()
-        window.statusBarColor = Ui.BG
+        window.statusBarColor = panelColor; window.navigationBarColor = panelColor
         clock = label("", 13f, Ui.NEON)
         timeline = Timeline(this) { p.clips }
         timeline.onSeek = { pause(); sync() }
@@ -66,24 +68,27 @@ class ProjectActivity : Activity() {
             addView(stage, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         }
         playButton = icon(R.drawable.i_play, "Play") { if (playing) pause() else play() }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG) }
-        root.addView(bar(tool("Back") { finish() }, clock))
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF000000.toInt()) }
+        fun tinted(res: Int, name: String, onTap: () -> Unit) = icon(res, name, onTap).apply { setPadding(dp(10), dp(8), dp(10), dp(8)) }
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(panelColor) }
+        header.addView(tinted(R.drawable.i_backarrow, "Back") { finish() })
+        header.addView(label(p.name, 15f).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(tinted(R.drawable.i_undo, "Undo") { swap(undo, redo) })
+        header.addView(tinted(R.drawable.i_redo, "Redo") { swap(redo, undo) })
+        header.addView(tinted(R.drawable.i_export, "Export, not available yet") { toast("Video export isn't built yet") }.apply { alpha = 0.4f })
+        root.addView(header)
         root.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(bar(icon(R.drawable.i_undo, "Undo") { swap(undo, redo) }, icon(R.drawable.i_back1, "Back one frame") { step(-1) },
-            playButton, icon(R.drawable.i_fwd1, "Forward one frame") { step(1) }, icon(R.drawable.i_redo, "Redo") { swap(redo, undo) },
-            icon(R.drawable.i_key, "Keyframe") { toggleKey() }))
-        val plus = label("+", 32f, Ui.BG).apply {
-            gravity = Gravity.CENTER; includeFontPadding = false; contentDescription = "Add media"
-            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Ui.NEON) }
-            setOnClickListener { pick() }
-        }
-        val area = FrameLayout(this).apply {
-            addView(timeline, FrameLayout.LayoutParams(-1, -1))
-            addView(plus, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(14), dp(10)) })
-        }
-        root.addView(area, LinearLayout.LayoutParams(-1, dp(170)))
-        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.CARD); setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        root.addView(panel, LinearLayout.LayoutParams(-1, dp(168)))
+        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(panelColor) }
+        controls.addView(clock.apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        listOf(tinted(R.drawable.i_back1, "Back one frame") { step(-1) }, playButton,
+            tinted(R.drawable.i_fwd1, "Forward one frame") { step(1) }, tinted(R.drawable.i_key, "Keyframe") { toggleKey() },
+            tinted(R.drawable.i_minus, "Zoom out") { timeline.zoom(0.7f) }, tinted(R.drawable.i_plus, "Zoom in") { timeline.zoom(1.4f) })
+            .forEach { controls.addView(it) }
+        playButton.setPadding(dp(10), dp(8), dp(10), dp(8))
+        root.addView(controls)
+        root.addView(timeline, LinearLayout.LayoutParams(-1, dp(180)))
+        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(panelColor); setPadding(dp(4), dp(4), dp(4), dp(4)) }
+        root.addView(panel)
         stage.selected = { timeline.selected }
         timeline.onSelect = { mode = ""; panel(); sync() }
         panel()
@@ -95,8 +100,14 @@ class ProjectActivity : Activity() {
     private fun panel() {
         panel.removeAllViews()
         val c = timeline.selected?.takeIf { s -> p.clips.any { it === s } }
+        panel.layoutParams?.let { it.height = dp(if (c == null) 62 else 190); panel.layoutParams = it }
         if (c == null) {
-            panel.addView(label("Tap a clip to edit it, or tap + to add media.", 13f).apply { gravity = Gravity.CENTER }, -1, -1)
+            row(listOf(item(R.drawable.i_plus, "Media") { audioOnly = false; pick() },
+                item(R.drawable.i_beat, "Audio") { audioOnly = true; pick() },
+                item(R.drawable.i_text, "Text") { textDialog(null) },
+                item(R.drawable.i_shape, "Shapes") { shapes() },
+                item(R.drawable.i_values, "Effects") { effects() },
+                item(R.drawable.i_ease, "Animation") { animations() }), 6)
             return
         }
         val visual = c.type != "audio"
@@ -107,18 +118,75 @@ class ProjectActivity : Activity() {
             item(R.drawable.i_delete, "Delete") { edit { p.clips.remove(it); timeline.selected = null } },
             item(R.drawable.i_up, "Layer up") { edit { move(it, -1) } },
             item(R.drawable.i_down, "Layer down") { edit { move(it, 1) } })
-        if (c.type != "image") tools.add(item(R.drawable.i_beat, "Beats") { beats() })
+        if (c.type == "video" || c.type == "audio") tools.add(item(R.drawable.i_beat, "Beats") { beats() })
         if (visual) {
             tools.add(item(R.drawable.i_values, "Transform") { mode = "Move"; panel() })
             tools.add(item(R.drawable.i_ease, "Easing") { ease() })
             tools.add(item(R.drawable.i_copy, "Copy key") { copyKey() })
             tools.add(item(R.drawable.i_paste, "Paste key") { pasteKey() })
         }
-        tools.chunked(5).forEach { row ->
-            val line = LinearLayout(this)
-            row.forEach { line.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-            repeat(5 - row.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
-            panel.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (c.type == "text") tools.add(item(R.drawable.i_text, "Edit text") { textDialog(c) })
+        if (c.type == "text" || c.type == "shape") tools.add(item(R.drawable.i_shape, "Color") { edit { x ->
+            val colors = listOf("#FFFFFF", "#00FF9C", "#FF3B5C", "#FFD84D", "#3B82FF", "#000000")
+            x.uri = colors[(colors.indexOf(x.uri) + 1) % colors.size] } })
+        if (visual) {
+            tools.add(item(R.drawable.i_values, "Effects") { effects() })
+            tools.add(item(R.drawable.i_ease, "Animation") { animations() })
+        }
+        tools.add(item(R.drawable.i_plus, "Deselect") { timeline.selected = null; panel(); sync() }.apply { getChildAt(0).rotation = 45f })
+        tools.chunked(5).forEach { row(it, 5) }
+    }
+
+    private fun row(row: List<View>, columns: Int) {
+        val line = LinearLayout(this)
+        row.forEach { line.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        repeat(columns - row.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+        panel.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
+    }
+
+    private fun addLayer(type: String, name: String) {
+        pause(); remember()
+        val clip = Clip("#FFFFFF", type, name, timeline.time, 3000, 0, 600_000)
+        p.clips.add(0, clip); timeline.selected = clip
+        changed()
+    }
+
+    private fun choose(title: String, items: List<String>, done: (Int) -> Unit) {
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(title)
+            .setItems(items.toTypedArray()) { _, i -> done(i) }.show()
+    }
+
+    private fun shapes() = choose("Add shape", listOf("Square", "Circle")) { addLayer("shape", if (it == 0) "Square" else "Circle") }
+
+    private fun textDialog(c: Clip?) {
+        val input = EditText(this).apply { setText(c?.name ?: ""); hint = "Your text" }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Text").setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                val value = input.text.toString().trim()
+                if (value.isNotEmpty()) { if (c == null) addLayer("text", value) else edit { it.name = value } }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun effects() {
+        if (timeline.selected?.type.let { it == null || it == "audio" }) return toast("Tap a picture layer first")
+        choose("Effects", listOf("None", "Black and white", "Sepia", "Invert", "Shake", "Zoom pulse")) { n -> edit { it.fx = n } }
+    }
+
+    private fun animations() {
+        val c = timeline.selected?.takeIf { it.type != "audio" } ?: return toast("Tap a picture layer first")
+        choose("Animation (replaces keyframes)", listOf("Zoom in", "Slide in", "Spin in", "Fade in", "Fade out", "Remove animation")) { n ->
+            edit {
+                val rest = c.valuesAt(c.start + c.len / 2)
+                val from = rest.toMutableList()
+                when (n) { 0 -> from[2] *= 0.5f; 1 -> from[0] -= 1f; 2 -> from[3] -= 360f; 3, 4 -> from[4] = 0f }
+                val dur = minOf(500L, c.len / 2)
+                c.base = rest
+                c.keys = when (n) {
+                    5 -> emptyList()
+                    4 -> listOf(Key(c.off + c.len - dur, rest, 3), Key(c.off + c.len, from, 3))
+                    else -> listOf(Key(c.off, from, 2), Key(c.off + dur, rest, 3))
+                }
+            }
         }
     }
 
@@ -345,7 +413,7 @@ class ProjectActivity : Activity() {
         pause()
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*", "audio/*"))
+            .putExtra(Intent.EXTRA_MIME_TYPES, if (audioOnly) arrayOf("audio/*") else arrayOf("video/*", "image/*", "audio/*"))
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 1)
     }
 

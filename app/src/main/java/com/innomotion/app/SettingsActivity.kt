@@ -18,7 +18,7 @@ class SettingsActivity : Activity() {
             add(button("Back") { finish() })
             add(label("Defaults for new projects", 20f, Ui.NEON))
             add(button("Frame rate: $fps fps") {
-                prefs.edit().putInt("fps", if (fps == 30) 24 else 30).apply(); render()
+                prefs.edit().putInt("fps", listOf(24, 30, 60, 90, 120).let { it[(it.indexOf(fps) + 1) % it.size] }).apply(); render()
             })
             add(button("Canvas: $aspect") {
                 val next = mapOf("9:16" to "16:9", "16:9" to "1:1").getOrDefault(aspect, "9:16")
